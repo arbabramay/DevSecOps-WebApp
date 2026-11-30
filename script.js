@@ -1,0 +1,11 @@
+const form = document.querySelector('#task-form');
+const input = document.querySelector('#task-input');
+const list = document.querySelector('#task-list');
+const emptyState = document.querySelector('#empty-state');
+const count = document.querySelector('#task-count');
+const tasks = JSON.parse(localStorage.getItem('student-tasks') || '[]');
+const save = () => localStorage.setItem('student-tasks', JSON.stringify(tasks));
+const updateSummary = () => { const remaining = tasks.filter(task => !task.completed).length; count.textContent = `${remaining} ${remaining === 1 ? 'task' : 'tasks'} remaining`; emptyState.hidden = tasks.length > 0; };
+const render = () => { list.replaceChildren(...tasks.map((task, index) => { const item = document.createElement('li'); const label = document.createElement('label'); const checkbox = document.createElement('input'); const text = document.createElement('span'); const remove = document.createElement('button'); item.className = `task-item${task.completed ? ' completed' : ''}`; checkbox.type = 'checkbox'; checkbox.checked = task.completed; checkbox.addEventListener('change', () => { tasks[index].completed = checkbox.checked; save(); render(); }); text.textContent = task.text; remove.type = 'button'; remove.className = 'delete-button'; remove.textContent = 'Delete'; remove.setAttribute('aria-label', `Delete ${task.text}`); remove.addEventListener('click', () => { tasks.splice(index, 1); save(); render(); }); label.append(checkbox, text); item.append(label, remove); return item; })); updateSummary(); };
+form.addEventListener('submit', event => { event.preventDefault(); const text = input.value.trim(); if (text) { tasks.push({ text, completed: false }); save(); render(); form.reset(); input.focus(); } });
+render();
