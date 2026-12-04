@@ -30,21 +30,48 @@ pipeline {
 
         stage('SonarQube Analysis') {
             steps {
-                script {
-                    def scannerHome = tool name: 'SonarScanner', type: 'hudson.plugins.sonar.SonarRunnerInstallation'
-                    withSonarQubeEnv('SonarQube') {
-                        withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
-                            sh "\"${scannerHome}/bin/sonar-scanner\" -Dsonar.token=\"\$SONAR_TOKEN\""
-                        }
-                    }
+                withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
+                    sh '''
+                        docker run --rm \
+                          --network devsecops-lab_default \
+                          -e SONAR_HOST_URL=http://sonarqube:9000 \
+                          -e SONAR_TOKEN="$SONAR_TOKEN" \
+                          -v "$WORKSPACE:/usr/src" \
+                          sonarsource/sonar-scanner-cli:latest
+                    '''
                 }
             }
         }
 
         stage('Quality Gate') {
             steps {
-                timeout(time: 5, unit: 'MINUTES') {
-                    waitForQualityGate abortPipeline: true
+                withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
+                    timeout(time: 5, unit: 'MINUTES') {
+                        sh '''
+                            set -eu
+                            CE_TASK_ID=$(sed -n 's/^ceTaskId=//p' .scannerwork/report-task.txt)
+                            test -n "$CE_TASK_ID"
+
+                            while true; do
+                                CE_RESPONSE=$(curl -fsS -u "$SONAR_TOKEN:" "http://sonarqube:9000/api/ce/task?id=$CE_TASK_ID")
+                                CE_STATUS=$(printf '%s' "$CE_RESPONSE" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
+                                if [ "$CE_STATUS" = "SUCCESS" ]; then
+                                    ANALYSIS_ID=$(printf '%s' "$CE_RESPONSE" | sed -n 's/.*"analysisId":"\([^"]*\)".*/\1/p')
+                                    break
+                                fi
+                                if [ "$CE_STATUS" = "FAILED" ] || [ "$CE_STATUS" = "CANCELED" ]; then
+                                    echo "SonarQube background task: $CE_STATUS"
+                                    exit 1
+                                fi
+                                sleep 3
+                            done
+
+                            GATE_RESPONSE=$(curl -fsS -u "$SONAR_TOKEN:" "http://sonarqube:9000/api/qualitygates/project_status?analysisId=$ANALYSIS_ID")
+                            GATE_STATUS=$(printf '%s' "$GATE_RESPONSE" | grep -o '"status":"[^"]*"' | head -1 | cut -d'"' -f4)
+                            echo "SonarQube Quality Gate: $GATE_STATUS"
+                            test "$GATE_STATUS" = "OK"
+                        '''
+                    }
                 }
             }
         }
